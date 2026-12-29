@@ -1,26 +1,26 @@
 /*
- * The extension's lifecycle (all optional). hooked calls start() when the extension is switched
- * on, stop() when it is switched off, updated or removed: stop() must undo what start() did
- * (timers, watchers, child processes). available() hides the extension where it cannot run.
+ * The remote-control extension's lifecycle. The daemons are detached processes that outlive
+ * hooked: start() reconciles them to `remoteControlProjects` (service only), and every settings
+ * write reconciles again (in every deployment).
+ * stop() kills them only when the extension was switched off: a reload of the extension leaves them
+ * running, and the next start() recognizes them from the PID file.
  */
-import { createStore } from './store.js';
+import { useRemoteControlContext, reconcileRemoteControl, stopAllDaemons } from './remoteControl.js';
 
-let timer = null;
+let ctx = null;
 
 export default {
-  start(ctx) {
-    ctx.log('started');
-    // The count next to the page: how many notes there are.
-    ctx.setBadge?.({ count: createStore(ctx.hookedDir).read().length });
-    // Background work goes here. Keep it cheap: it runs inside hooked.
-    timer = setInterval(() => {}, 60_000);
-    timer.unref();
+  start(c) {
+    ctx = c;
+    useRemoteControlContext(c);
+    if (c.service) reconcileRemoteControl(c.hookedSettings());
   },
   stop() {
-    clearInterval(timer);
-    timer = null;
+    if (ctx && ctx.hookedSettings().extensions?.[ctx.id] === false) stopAllDaemons();
   },
-  available() {
-    return true;
+  on: {
+    'settings:changed': ({ keys }) => {
+      if (keys.includes('remoteControlProjects')) reconcileRemoteControl(ctx.hookedSettings());
+    },
   },
 };

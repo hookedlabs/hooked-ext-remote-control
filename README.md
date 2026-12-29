@@ -1,84 +1,42 @@
-# hooked extension template
+# Remote control for hooked
 
-A starting point for a [hooked](https://github.com/hookedlabs/hooked) extension that lives in its
-own repository. hooked installs it from git and loads it with no restart.
+A [hooked](https://github.com/hookedlabs/hooked) extension. Install it from the Store tab of the
+Extensions page, or with Install from git and `https://github.com/hookedlabs/hooked-ext-remote-control`.
 
-The template is a small working extension, Example. It has:
+Keeps a `claude remote-control` server (the subcommand, not the `--remote-control` flag) running
+for each project of `remoteControlProjects`, so each shows up as a launchable environment in the
+Claude app (claude.ai/code, mobile).
 
-- a page in the desktop app, drawn from a declarative view (`server/view.js`),
-- a setting (`settings.json`),
-- a tool for the sessions hooked drives (`tools.cjs`),
-- an action in the session menu (`extension.json`, `contributes.sessionMenu`),
-- background work that starts and stops with the extension (`server/index.js`).
+- **Detached daemons.** Each runs in a login shell (`-l -i -c`, for the user's PATH) inside a
+  `while true` loop that relaunches `claude` when it exits, in its own process group, and outlives
+  hooked. `rc-daemons.json` (in `HOOKED_DIR`, as before) records their PIDs, so the next start
+  recognizes them instead of doubling them.
+- **Reconcile, no poll.** On start (service only) and on every settings write that touches
+  `remoteControlProjects` (`settings:changed`, every deployment): start what is missing, kill what
+  is no longer wanted. A path that is no longer a directory is skipped.
+- **Switching the extension off kills the daemons** (`stop()` reads the switch). A reload of the
+  extension does not: its new instance finds them in the PID file.
+- **Their sessions stay hidden** from the session list whether the extension is on or not: the daemons
+  run with `HOOKED_RC=1`, `hook.cjs` copies it into an `rc` flag on every event, and the core's
+  session list drops those sessions.
+- **Claude account only** (`"requiresCapability": "account"`): the settings section is hidden when no
+  provider uses the Claude account.
+- **Settings stay in `settings.json`** (`remoteControlProjects`), where the desktop and Android
+  apps edit them natively.
+- API: `GET /api/remote-control` → `{ projects: [{ project, name, exists, running, pid }] }`
+  (`api.js`).
+- **Settings keys** (`remoteControlProjects`) are declared in this repository's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.
 
-## Create your extension
-
-1. Click **Use this template** on GitHub, and create the repository in `hookedlabs` (or anywhere).
-2. Clone it, then rename the extension:
-
-   ```bash
-   node scripts/rename.mjs my-extension "My extension"
-   ```
-
-3. Run the tests:
-
-   ```bash
-   npm test
-   ```
-
-4. Load it into a real hooked. `HOOKED_CHECKOUT` is a clone of `hookedlabs/hooked` with its
-   dependencies installed (`npm ci`). The check uses temporary folders only:
-
-   ```bash
-   HOOKED_CHECKOUT=../hooked npm run check
-   ```
-
-5. Replace the notes with what your extension does.
-
-## Install it in hooked
-
-In hooked, open Settings, then Extensions, then Install from git. Type the repository URL. Add
-`#branch` to install another branch than `main`. hooked shows the commit it installed.
-
-While you develop, link the folder instead. hooked then reloads it on demand:
+## Develop
 
 ```bash
-ln -s "$PWD" ~/.claude/hooked/extensions/my-extension
-curl -X POST localhost:4123/api/extensions/reload -H 'Content-Type: application/json' -d '{"id":"my-extension"}'
+npm ci && npm test                        # the tests (vitest)
+HOOKED_CHECKOUT=../hooked npm run check   # loads the extension into a real hooked
 ```
 
-The folder name must be the extension id.
+## Versions
 
-## Files
-
-| File | What it is |
-|---|---|
-| `extension.json` | The manifest: id, label, version, `api: 1`, page, contributions |
-| `api.js` | The routes, under `/api/<id>` |
-| `server/index.js` | The lifecycle: `start`, `stop`, `available` (all optional) |
-| `server/view.js` | The desktop page as a tree of nodes |
-| `settings.json` | The settings the extension adds to hooked's settings |
-| `tools.cjs` | Tools for the sessions hooked drives |
-| `lib/` | Pure logic, tested with `node --test` |
-| `test/` | Tests. hooked does not load this folder |
-| `scripts/check.mjs` | Loads the extension into a real hooked and calls its routes |
-
-The full contract is in hooked's [docs/extensions.md](https://github.com/hookedlabs/hooked/blob/main/docs/extensions.md).
-
-## Rules
-
-- An extension imports only `node:` modules and its own files. hooked refuses any other import,
-  and it does not install dependencies. If you need a library, bundle it into a file of the
-  extension.
-- The extension runs inside hooked, with access to every session and to the disk. Keep background
-  work cheap, and make `stop()` undo what `start()` did.
-- The desktop page must be a declarative view (`desktop.view`). A native page needs code in the
-  desktop app, which an extension from git cannot bring.
-- Android does not draw declarative views yet: the page shows on the desktop and web apps only.
-- Keep the data of the extension in its own folder under `ctx.hookedDir`.
-
-## CI
-
-`.github/workflows/ci.yml` runs the tests, then loads the extension into hooked's `main` branch.
-It also runs every Monday, so a change in hooked that breaks the extension shows up even when
-the extension does not change.
+A release is a tag `vX.Y.Z` on `main`, with the same version in `extension.json`.
